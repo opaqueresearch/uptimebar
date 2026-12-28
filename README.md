@@ -13,8 +13,8 @@ Companion to [Watch4.me](https://watch4.me), but **provider-agnostic**.
 Download the latest `.dmg` (macOS) or `.exe` (Windows) from
 **[Releases](https://github.com/opaqueresearch/uptimebar/releases/latest)**.
 
-> macOS builds are ad-hoc signed (not yet notarized) — on first launch,
-> **right-click → Open**. See [docs/RELEASING.md](docs/RELEASING.md).
+> **macOS, version 0.3.2 or earlier:** these builds aren't notarized, so on first
+> launch **right-click → Open**. Later versions open normally.
 
 There's no Dock/taskbar entry — the app lives only in the menu bar / tray. Click the
 icon for the monitor list; right-click for Refresh / Settings / Launch at login / Quit.

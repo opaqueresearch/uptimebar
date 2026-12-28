@@ -16,23 +16,38 @@ build the Windows installer and vice-versa; CI is how we produce both.)
 Download the latest at
 [`/releases/latest`](https://github.com/opaqueresearch/uptimebar/releases/latest).
 
-## Signing today (free, no Apple Developer account)
+## macOS signing and notarization
 
-macOS builds are **ad-hoc signed** (`APPLE_SIGNING_IDENTITY: -`). This gives a
-*stable* signature — which is what makes the keychain-backed secret storage reliable —
-but does **not** make Gatekeeper trust the app. On first launch users must
-**right-click → Open** (or `xattr -dr com.apple.quarantine UptimeBar.app`).
+Mac builds are signed with a **Developer ID Application** certificate and notarized by
+Apple, so they open normally after a browser download. This is for direct downloads:
+there's no App Store review, and notarizing usually takes a few minutes.
 
-> A `gh`-downloaded `.dmg` isn't quarantined, so it launches without the prompt; a
-> browser-downloaded one is.
+After each Mac build, `scripts/check-mac-signing.sh` opens the `.dmg` and checks the
+signature, the hardened runtime, Apple's ticket and Gatekeeper's verdict. A build that
+fails stops the run. Releases are created as **drafts**, so check that every job passed
+before publishing one.
 
-## Trusted (notarized) builds, later
+### Setup
 
-Enroll in the Apple Developer Program ($99/yr) and add these repo secrets —
-`tauri-action` uses them with no workflow change: `APPLE_CERTIFICATE`,
-`APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
-`APPLE_TEAM_ID`. Notarization is automated (minutes); there is **no App Store review**
-for a direct `.dmg` download.
+The secrets live in a GitHub **environment** named `release`, limited to tags matching
+`v*`, so a workflow on any other branch or tag can't read them.
+
+| Secret | What it holds |
+|---|---|
+| `APPLE_CERTIFICATE` | The Developer ID certificate and its private key, exported from Keychain Access as `.p12`, in base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | The password chosen for that export |
+| `APPLE_SIGNING_IDENTITY` | The certificate's full name, from `security find-identity -v -p codesigning` |
+| `APPLE_API_ISSUER` | Issuer ID of the App Store Connect API team keys |
+| `APPLE_API_KEY` | Key ID of the key used to notarize (access: Developer) |
+| `APPLE_API_KEY_P8` | The contents of that key's `.p8` file, which Apple lets you download once |
+
+If the certificate is replaced, update the first three.
+
+### Upgrading from 0.3.2 or earlier
+
+Those builds were ad-hoc signed, and the keychain ties each saved API key to the app's
+signature. macOS may therefore ask for the login password once per provider after the
+upgrade. Choosing **Always Allow** settles it. Mention this in the release notes.
 
 ## Notifications caveat (testing)
 
