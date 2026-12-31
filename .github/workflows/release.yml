@@ -1,38 +1,23 @@
 name: Release
 
-# Builds installers for every platform and publishes them to a GitHub Release.
-# Triggered by pushing a version tag (e.g. v0.2.0). macOS builds are signed with
-# a Developer ID certificate and notarized by Apple, so they open normally.
-#
-# The signing secrets live in the "release" environment, not the repo, so only
-# runs from a version tag can read them. Actions are pinned to commits because
-# this job handles the signing key. See docs/RELEASING.md for the setup.
+# Builds the Windows installer and attaches it to a draft GitHub Release.
+# Triggered by pushing a version tag (e.g. v0.2.0). The Mac builds are signed and
+# notarized on a Mac by scripts/release-mac.sh, then uploaded to the same draft,
+# so no Apple credentials are stored on GitHub. See docs/RELEASING.md.
 
 on:
   push:
     tags:
       - "v*"
-  # A manual run from a tag rebuilds it. From a branch it has no access to the secrets.
+  # Run this from a tag to rebuild it.
   workflow_dispatch:
 
 permissions:
   contents: write # needed to create the GitHub Release
 
 jobs:
-  release:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest # Apple Silicon
-            target: aarch64-apple-darwin
-          - platform: macos-latest # Intel
-            target: x86_64-apple-darwin
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-
-    runs-on: ${{ matrix.platform }}
-    environment: release
+  windows:
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,13 +26,13 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: x86_64-pc-windows-msvc
 
       - name: Cache cargo
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: x86_64-pc-windows-msvc
 
       - name: Install Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -58,58 +43,14 @@ jobs:
       - name: Install frontend deps
         run: npm ci
 
-      # Without this, a missing secret would quietly produce an unsigned or
-      # un-notarized Mac build.
-      - name: Check the signing secrets and save the notarization key
-        if: startsWith(matrix.platform, 'macos')
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
-                      APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
-            if [ -z "${!name}" ]; then echo "::error::$name is not set"; exit 1; fi
-          done
-          umask 077
-          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary-key.p8"
-
-      # The Windows build gets no Apple secrets, so it has its own step.
-      - name: Build, sign, notarize and publish (macOS)
-        if: startsWith(matrix.platform, 'macos')
+      - name: Build and add to the draft release
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/notary-key.p8
-        with: &publish
-          args: --target ${{ matrix.target }}
-          # Create/update one draft Release per tag and attach this matrix leg's bundle.
+        with:
+          args: --target x86_64-pc-windows-msvc
           tagName: ${{ github.ref_name }}
           releaseName: "UptimeBar ${{ github.ref_name }}"
           releaseBody: "See the assets below. The macOS builds are signed and notarized by Apple."
           releaseDraft: true
           prerelease: false
-
-      - name: Build and publish (Windows)
-        if: startsWith(matrix.platform, 'windows')
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with: *publish
-
-      # Check the app inside the .dmg, which is what people actually download.
-      - name: Check that macOS will open the app
-        if: startsWith(matrix.platform, 'macos')
-        run: scripts/check-mac-signing.sh src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-
-      - name: Remove the notarization key
-        if: always() && startsWith(matrix.platform, 'macos')
-        run: rm -f "$RUNNER_TEMP/notary-key.p8"
