@@ -1,56 +1,41 @@
 name: Release
 
-# Builds installers for every platform and publishes them to a GitHub Release.
-# Triggered by pushing a version tag (e.g. v0.2.0). macOS builds are ad-hoc
-# signed (free, no Apple Developer account) so the signature is stable across
-# rebuilds — the prerequisite for the OS keychain to hold API keys reliably.
-#
-# To upgrade to a trusted (notarized) macOS build later, enroll in the Apple
-# Developer Program and add these repo secrets; tauri-action picks them up with
-# no workflow change: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
-# APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID.
+# Builds the Windows installer and attaches it to a draft GitHub Release.
+# Triggered by pushing a version tag (e.g. v0.2.0). The Mac builds are signed and
+# notarized on a Mac by scripts/release-mac.sh, then uploaded to the same draft,
+# so no Apple credentials are stored on GitHub. See docs/RELEASING.md.
 
 on:
   push:
     tags:
       - "v*"
-  # Allow a manual run for testing the build without tagging.
+  # Run this from a tag to rebuild it.
   workflow_dispatch:
 
 permissions:
   contents: write # needed to create the GitHub Release
 
 jobs:
-  release:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest # Apple Silicon
-            target: aarch64-apple-darwin
-          - platform: macos-latest # Intel
-            target: x86_64-apple-darwin
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-
-    runs-on: ${{ matrix.platform }}
+  windows:
+    runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          targets: ${{ matrix.target }}
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
 
       - name: Cache cargo
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: x86_64-pc-windows-msvc
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           cache: npm
@@ -58,19 +43,14 @@ jobs:
       - name: Install frontend deps
         run: npm ci
 
-      - name: Build, ad-hoc sign, and publish
-        uses: tauri-apps/tauri-action@v0
+      - name: Build and add to the draft release
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Ad-hoc signing: "-" is the ad-hoc identity. No Apple account needed.
-          # Gives a stable signature so the keychain-backed secrets work; does
-          # NOT make Gatekeeper trust the app (users still right-click → Open).
-          APPLE_SIGNING_IDENTITY: ${{ startsWith(matrix.platform, 'macos') && '-' || '' }}
         with:
-          args: --target ${{ matrix.target }}
-          # Create/update one Release per tag and attach this matrix leg's bundle.
+          args: --target x86_64-pc-windows-msvc
           tagName: ${{ github.ref_name }}
           releaseName: "UptimeBar ${{ github.ref_name }}"
-          releaseBody: "See the assets below. macOS builds are ad-hoc signed (unsigned for Gatekeeper) — right-click → Open on first launch."
+          releaseBody: "See the assets below. The macOS builds are signed and notarized by Apple."
           releaseDraft: true
           prerelease: false

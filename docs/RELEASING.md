@@ -2,37 +2,66 @@
 
 ## Cutting a release
 
-Pushing a version tag triggers `.github/workflows/release.yml`:
+The Mac builds are made on a Mac, where the signing certificate is. GitHub builds the
+Windows installer. Both go into one draft release.
 
-```bash
-# bump the version in package.json + src-tauri/{tauri.conf.json,Cargo.toml} first
-git tag v0.5.0 && git push origin v0.5.0
-```
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and
+   `src-tauri/Cargo.toml` (and their lock files), and merge that to `main`.
+2. Tag it. `.github/workflows/release.yml` builds the Windows installer and creates the
+   draft release:
 
-CI builds installers on hosted runners — macOS **aarch64 + x86_64** `.dmg` and
-Windows `.nsis` — and attaches them to a GitHub Release for that tag. (A Mac can't
-build the Windows installer and vice-versa; CI is how we produce both.)
+   ```bash
+   git tag v0.6.0 && git push origin v0.6.0
+   ```
+3. From a clean checkout of that tag, build the Mac downloads. This makes one `.dmg` for
+   Apple silicon (`aarch64`) and one for Intel (`x64`):
 
-Download the latest at
+   ```bash
+   scripts/release-mac.sh
+   ```
+4. When the GitHub run has finished, add them to the draft:
+
+   ```bash
+   gh release upload v0.6.0 src-tauri/target/release-mac/*.dmg
+   ```
+5. Check that the draft has both `.dmg` files and the Windows `.exe`, then publish it.
+
+The latest release is at
 [`/releases/latest`](https://github.com/opaqueresearch/uptimebar/releases/latest).
 
-## Signing today (free, no Apple Developer account)
+## macOS signing and notarization
 
-macOS builds are **ad-hoc signed** (`APPLE_SIGNING_IDENTITY: -`). This gives a
-*stable* signature — which is what makes the keychain-backed secret storage reliable —
-but does **not** make Gatekeeper trust the app. On first launch users must
-**right-click → Open** (or `xattr -dr com.apple.quarantine UptimeBar.app`).
+Mac builds are signed with a **Developer ID Application** certificate and notarized by
+Apple, so they open normally after a browser download. This is for direct downloads:
+there's no App Store review, and notarizing usually takes a few minutes.
 
-> A `gh`-downloaded `.dmg` isn't quarantined, so it launches without the prompt; a
-> browser-downloaded one is.
+`scripts/release-mac.sh` stops if Apple refuses a build. It finishes each `.dmg` with
+`scripts/check-mac-signing.sh`, which checks the signature, the hardened runtime, Apple's
+tickets and Gatekeeper's verdict.
 
-## Trusted (notarized) builds, later
+To test the build and signature without notarizing, run
+`scripts/release-mac.sh --sign-only`. It needs no tag or notary sign-in.
 
-Enroll in the Apple Developer Program ($99/yr) and add these repo secrets —
-`tauri-action` uses them with no workflow change: `APPLE_CERTIFICATE`,
-`APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
-`APPLE_TEAM_ID`. Notarization is automated (minutes); there is **no App Store review**
-for a direct `.dmg` download.
+### Setup, once per Mac
+
+- A Developer ID Application certificate with its private key in the login keychain.
+- Both Rust targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`
+- A notary sign-in, saved in the keychain. It asks for an
+  [app-specific password](https://support.apple.com/102654), not the account's own:
+
+  ```bash
+  xcrun notarytool store-credentials opaqueresearch --apple-id <Apple account email> --team-id <team id>
+  ```
+
+  To use another saved sign-in, set `NOTARY_PROFILE`.
+
+No Apple credentials are stored in this repo or on GitHub.
+
+### Upgrading from 0.3.2 or earlier
+
+Those builds were ad-hoc signed, and the keychain ties each saved API key to the app's
+signature. macOS may therefore ask for the login password once per provider after the
+upgrade. Choosing **Always Allow** settles it. Mention this in the release notes.
 
 ## Notifications caveat (testing)
 
